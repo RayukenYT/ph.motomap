@@ -1,0 +1,657 @@
+<!DOCTYPE html>
+<html lang="en" class="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>PH MotoMap — Nationwide Philippine Motorshop Map</title>
+
+  <!-- Leaflet CSS -->
+  <link
+    rel="stylesheet"
+    href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"
+    crossorigin=""
+  />
+  <!-- Font Awesome -->
+  <link
+    rel="stylesheet"
+    href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.2/css/all.min.css"
+  />
+  <!-- Tailwind CSS -->
+  <script src="https://cdn.tailwindcss.com"></script>
+
+  <style>
+    :root {
+      --bg-dark: #0b0f17;
+      --panel-dark: rgba(17, 24, 39, 0.94);
+      --border-dark: rgba(255, 255, 255, 0.12);
+      --accent: #f97316;
+    }
+
+    * {
+      box-sizing: border-box;
+      -webkit-tap-highlight-color: transparent;
+    }
+
+    html, body {
+      margin: 0;
+      padding: 0;
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background: var(--bg-dark);
+      color: #f8fafc;
+      font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    }
+
+    #map {
+      position: fixed;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      z-index: 1;
+      background: #0f172a;
+      touch-action: pan-x pan-y pinch-zoom;
+    }
+
+    /* Smooth, low-overhead UI panels (no heavy backdrop-filter blur) */
+    .ui-panel {
+      background: var(--panel-dark);
+      border: 1px solid var(--border-dark);
+      box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45);
+    }
+
+    .top-hud {
+      position: fixed;
+      top: 10px;
+      left: 10px;
+      right: 10px;
+      z-index: 400;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      pointer-events: none;
+    }
+
+    .top-hud > * {
+      pointer-events: auto;
+    }
+
+    .map-controls {
+      position: fixed;
+      right: 10px;
+      top: 126px;
+      z-index: 400;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+
+    .ctrl-btn {
+      width: 42px;
+      height: 42px;
+      border-radius: 12px;
+      display: grid;
+      place-items: center;
+      color: #f8fafc;
+      cursor: pointer;
+      transition: transform 0.12s ease, background 0.15s ease;
+    }
+
+    .ctrl-btn:active {
+      transform: scale(0.94);
+    }
+
+    .bottom-sheet {
+      position: fixed;
+      left: 0;
+      right: 0;
+      bottom: 0;
+      z-index: 450;
+      max-height: 62vh;
+      border-radius: 20px 20px 0 0;
+      display: flex;
+      flex-direction: column;
+      transition: transform 0.22s ease-out;
+      will-change: transform;
+    }
+
+    .bottom-sheet.collapsed {
+      transform: translateY(calc(100% - 116px));
+    }
+
+    .sheet-scroll {
+      overflow-y: auto;
+      overscroll-behavior: contain;
+      -webkit-overflow-scrolling: touch;
+      padding: 0 14px 20px;
+    }
+
+    .custom-pin {
+      width: 30px;
+      height: 30px;
+      border-radius: 50% 50% 50% 0;
+      transform: rotate(-45deg);
+      display: grid;
+      place-items: center;
+      border: 2px solid #ffffff;
+      box-shadow: 0 3px 8px rgba(0, 0, 0, 0.45);
+    }
+
+    .custom-pin i {
+      transform: rotate(45deg);
+      color: #ffffff;
+      font-size: 12px;
+    }
+
+    /* Hide scrollbars cleanly */
+    .no-scrollbar::-webkit-scrollbar {
+      display: none;
+    }
+    .no-scrollbar {
+      -ms-overflow-style: none;
+      scrollbar-width: none;
+    }
+  </style>
+</head>
+<body>
+  <!-- Map Canvas -->
+  <div id="map"></div>
+
+  <!-- Top HUD -->
+  <div class="top-hud">
+    <div class="flex items-center justify-between gap-2">
+      <div class="ui-panel rounded-2xl px-3 py-2 flex items-center gap-2">
+        <span class="w-7 h-7 rounded-lg bg-orange-500 flex items-center justify-center text-white text-sm">
+          <i class="fa-solid fa-location-dot"></i>
+        </span>
+        <span class="font-bold text-sm tracking-tight">MotoMap PH</span>
+      </div>
+
+      <div class="flex items-center gap-2">
+        <button id="addShopBtn" class="bg-orange-500 hover:bg-orange-600 text-white font-semibold text-xs px-3.5 py-2.5 rounded-2xl shadow-lg flex items-center gap-1.5">
+          <i class="fa-solid fa-plus"></i> Add
+        </button>
+        <button id="recenterPhBtn" title="Reset to Philippines" class="ui-panel ctrl-btn !w-10 !h-10 !rounded-2xl text-xs font-bold">
+          PH
+        </button>
+        <button id="accountBtn" class="ui-panel w-10 h-10 rounded-2xl font-bold text-sm flex items-center justify-center">
+          K
+        </button>
+      </div>
+    </div>
+
+    <div class="ui-panel rounded-2xl px-3.5 py-2.5 flex items-center gap-2.5">
+      <i class="fa-solid fa-magnifying-glass text-slate-400 text-sm"></i>
+      <input
+        id="searchInput"
+        type="text"
+        placeholder="Search shops, cities, provinces, streets"
+        class="bg-transparent outline-none text-sm w-full text-slate-100 placeholder-slate-400"
+      />
+      <button id="clearSearchBtn" class="hidden text-slate-400 hover:text-white text-xs">
+        <i class="fa-solid fa-xmark"></i>
+      </button>
+    </div>
+  </div>
+
+  <!-- Right Map Controls -->
+  <div class="map-controls">
+    <button id="locateBtn" title="My Location" class="ui-panel ctrl-btn">
+      <i class="fa-solid fa-crosshairs text-sm"></i>
+    </button>
+    <button id="layerBtn" title="Switch Map Layer" class="ui-panel ctrl-btn">
+      <i class="fa-solid fa-layer-group text-sm"></i>
+    </button>
+    <button id="resetBoundsBtn" title="Lock to Philippines" class="ui-panel ctrl-btn">
+      <i class="fa-solid fa-compass text-sm"></i>
+    </button>
+  </div>
+
+  <!-- Bottom Sheet -->
+  <section id="bottomSheet" class="ui-panel bottom-sheet">
+    <div id="sheetHandle" class="pt-2.5 pb-2 px-4 cursor-pointer select-none">
+      <div class="w-10 h-1.5 rounded-full bg-slate-600 mx-auto mb-2.5"></div>
+      <div class="flex items-center justify-between">
+        <div class="flex items-center gap-2">
+          <h2 class="font-bold text-base">PH Motorshops</h2>
+          <span id="shopCountBadge" class="px-2 py-0.5 rounded-full text-xs font-semibold bg-slate-800 text-orange-400 border border-slate-700">
+            0
+          </span>
+        </div>
+        <button id="nearestBtn" class="px-3 py-1.5 rounded-xl text-xs font-semibold bg-slate-800 hover:bg-slate-700 border border-slate-700 flex items-center gap-1.5">
+          <i class="fa-solid fa-location-crosshairs text-orange-400"></i> Find Nearest
+        </button>
+      </div>
+
+      <!-- Region & Category Filters -->
+      <div class="mt-2.5 flex items-center gap-2 overflow-x-auto no-scrollbar pb-1">
+        <select id="cityFilter" class="bg-slate-900 border border-slate-700 rounded-xl px-2.5 py-1.5 text-xs text-slate-200 outline-none">
+          <option value="ALL">All Philippines (Nationwide)</option>
+        </select>
+        <button data-cat="ALL" class="cat-btn shrink-0 px-3 py-1.5 rounded-full text-xs font-semibold bg-orange-500 text-white">
+          All
+        </button>
+        <button data-cat="Repair" class="cat-btn shrink-0 px-3 py-1.5 rounded-full text-xs font-semibold bg-slate-800 text-slate-200 border border-slate-700">
+          Repair &amp; Tune-Up
+        </button>
+        <button data-cat="Parts" class="cat-btn shrink-0 px-3 py-1.5 rounded-full text-xs font-semibold bg-slate-800 text-slate-200 border border-slate-700">
+          Parts &amp; Accessories
+        </button>
+        <button data-cat="Dealership" class="cat-btn shrink-0 px-3 py-1.5 rounded-full text-xs font-semibold bg-slate-800 text-slate-200 border border-slate-700">
+          Dealership / Service
+        </button>
+      </div>
+    </div>
+
+    <div id="shopList" class="sheet-scroll space-y-2.5"></div>
+  </section>
+
+  <!-- Add Shop Modal -->
+  <div id="addModal" class="fixed inset-0 z-50 hidden bg-black/70 items-center justify-center p-4">
+    <div class="ui-panel rounded-2xl w-full max-w-md p-4 space-y-3">
+      <div class="flex items-center justify-between">
+        <h3 class="font-bold text-base">Add Motorshop (PH)</h3>
+        <button id="closeAddModal" class="text-slate-400 hover:text-white"><i class="fa-solid fa-xmark"></i></button>
+      </div>
+      <input id="newName" type="text" placeholder="Shop name" class="w-full bg-slate-900 border border-slate-700 rounded-xl px-3 py-2 text-sm outline-none" />
+      <input id="newAddress" type="text" placeholder="Street, City, Province" class="w-full bg-slate-900 border border-slate-700 rounded-xl px-3 py-2 text-sm outline-none" />
+      <div class="grid grid-cols-2 gap-2">
+        <input id="newLat" type="number" step="any" placeholder="Lat (e.g. 15.928)" class="bg-slate-900 border border-slate-700 rounded-xl px-3 py-2 text-sm outline-none" />
+        <input id="newLng" type="number" step="any" placeholder="Lng (e.g. 120.348)" class="bg-slate-900 border border-slate-700 rounded-xl px-3 py-2 text-sm outline-none" />
+      </div>
+      <select id="newCat" class="w-full bg-slate-900 border border-slate-700 rounded-xl px-3 py-2 text-sm outline-none">
+        <option value="Repair">Repair &amp; Tune-Up</option>
+        <option value="Parts">Parts &amp; Accessories</option>
+        <option value="Dealership">Dealership / Service</option>
+      </select>
+      <button id="saveShopBtn" class="w-full bg-orange-500 hover:bg-orange-600 text-white font-semibold py-2.5 rounded-xl text-sm">
+        Save Shop
+      </button>
+    </div>
+  </div>
+
+  <!-- Leaflet JS -->
+  <script
+    src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"
+    crossorigin=""
+  ></script>
+
+  <script>
+    // Strict Philippines geographic bounds
+    const PH_BOUNDS = L.latLngBounds(
+      [4.2, 116.0],  // SW: south of Tawi-Tawi / west of Palawan
+      [21.5, 127.5]  // NE: north of Batanes / east of Mindanao
+    );
+
+    const STORAGE_KEY = 'ph_motomap_custom_shops_v1';
+    const FAV_KEY = 'ph_motomap_favs_v1';
+
+    const DEFAULT_SHOPS = [
+      { id: 1, name: "Yamaha 3S Shop - Don Philip Marketing", city: "San Carlos City, Pangasinan", address: "Rizal Avenue, San Carlos City, Pangasinan", hours: "8:30 AM - 5:30 PM (Mon-Sat)", rating: 4.7, phone: "+63 933 821 1655", category: "Dealership", open: true, lat: 15.9284, lng: 120.3486 },
+      { id: 2, name: "Honda Prestige Motors - San Carlos", city: "San Carlos City, Pangasinan", address: "Perez Blvd, San Carlos City, Pangasinan", hours: "8:00 AM - 5:00 PM (Mon-Sat)", rating: 4.6, phone: "+63 917 550 2190", category: "Dealership", open: true, lat: 15.9312, lng: 120.3452 },
+      { id: 3, name: "Rusi Moto Center San Carlos", city: "San Carlos City, Pangasinan", address: "Mabini St, San Carlos City, Pangasinan", hours: "8:30 AM - 5:30 PM", rating: 4.3, phone: "+63 928 411 7820", category: "Parts", open: true, lat: 15.9255, lng: 120.3510 },
+      { id: 4, name: "Dagupan MotoParts & Tune-Up", city: "Dagupan City, Pangasinan", address: "AB Fernandez Ave, Dagupan City", hours: "8:00 AM - 6:00 PM", rating: 4.5, phone: "+63 918 772 0194", category: "Parts", open: true, lat: 16.0433, lng: 120.3333 },
+      { id: 5, name: "Baguio Highland Moto Garage", city: "Baguio City, Benguet", address: "Session Rd Extension, Baguio City", hours: "8:30 AM - 6:00 PM", rating: 4.8, phone: "+63 915 889 4321", category: "Repair", open: true, lat: 16.4023, lng: 120.5960 },
+      { id: 6, name: "Cabanatuan Rider Service Hub", city: "Cabanatuan City, Nueva Ecija", address: "Maharlika Hwy, Cabanatuan City", hours: "8:00 AM - 5:30 PM", rating: 4.4, phone: "+63 922 614 8801", category: "Repair", open: true, lat: 15.4865, lng: 120.9640 },
+      { id: 7, name: "QC Moto Works & Diagnostics", city: "Quezon City, Metro Manila", address: "Commonwealth Ave, Quezon City", hours: "9:00 AM - 7:00 PM", rating: 4.8, phone: "+63 917 801 5521", category: "Repair", open: true, lat: 14.6760, lng: 121.0437 },
+      { id: 8, name: "Makati Gear & Tire Center", city: "Makati City, Metro Manila", address: "Chino Roces Ave, Makati City", hours: "9:00 AM - 6:30 PM", rating: 4.6, phone: "+63 916 402 9912", category: "Parts", open: true, lat: 14.5547, lng: 121.0244 },
+      { id: 9, name: "Cebu South Moto 3S", city: "Cebu City, Cebu", address: "Natalio Bacalso Ave, Cebu City", hours: "8:30 AM - 6:00 PM", rating: 4.7, phone: "+63 932 511 0043", category: "Dealership", open: true, lat: 10.3157, lng: 123.8854 },
+      { id: 10, name: "Davao Rider Parts & Service", city: "Davao City, Davao del Sur", address: "McArthur Hwy, Davao City", hours: "8:00 AM - 6:00 PM", rating: 4.6, phone: "+63 925 701 3348", category: "Repair", open: true, lat: 7.1907, lng: 125.4553 }
+    ];
+
+    function loadJSON(key, fallback) {
+      try {
+        const raw = localStorage.getItem(key);
+        return raw ? JSON.parse(raw) : fallback;
+      } catch (_) {
+        return fallback;
+      }
+    }
+
+    function saveJSON(key, val) {
+      try {
+        localStorage.setItem(key, JSON.stringify(val));
+      } catch (_) {}
+    }
+
+    let customShops = loadJSON(STORAGE_KEY, []);
+    let favIds = new Set(loadJSON(FAV_KEY, []));
+    let activeCategory = 'ALL';
+    let activeCity = 'ALL';
+    let searchQuery = '';
+    let userCoords = null;
+    let userMarker = null;
+
+    // Initialize Leaflet with low-jank mobile settings
+    const map = L.map('map', {
+      center: [12.8797, 121.7740],
+      zoom: 6,
+      minZoom: 5,
+      maxZoom: 18,
+      maxBounds: PH_BOUNDS,
+      maxBoundsViscosity: 1.0,
+      preferCanvas: true,
+      updateWhenIdle: true,
+      updateWhenZooming: false,
+      inertia: true,
+      inertiaDeceleration: 2600,
+      zoomControl: false
+    });
+
+    map.fitBounds(PH_BOUNDS, { padding: [12, 12] });
+
+    // Tile layers (created once, toggled cleanly)
+    const esriSatellite = L.tileLayer(
+      'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}',
+      {
+        maxZoom: 18,
+        minZoom: 5,
+        keepBuffer: 2,
+        updateWhenIdle: true,
+        attribution: 'Esri'
+      }
+    );
+
+    const osmStreet = L.tileLayer(
+      'https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png',
+      {
+        maxZoom: 18,
+        minZoom: 5,
+        keepBuffer: 2,
+        updateWhenIdle: true,
+        attribution: 'OSM'
+      }
+    );
+
+    let useSatellite = true;
+    esriSatellite.addTo(map);
+
+    // Enforce PH bounds on any programmatic move/zoom
+    map.on('moveend', () => {
+      if (!PH_BOUNDS.contains(map.getCenter())) {
+        map.panInsideBounds(PH_BOUNDS, { animate: true });
+      }
+    });
+
+    const markersLayer = L.layerGroup().addTo(map);
+
+    function getAllShops() {
+      return [...DEFAULT_SHOPS, ...customShops];
+    }
+
+    function categoryColor(cat) {
+      if (cat === 'Repair') return '#f97316';
+      if (cat === 'Parts') return '#10b981';
+      return '#3b82f6';
+    }
+
+    function categoryIcon(cat) {
+      if (cat === 'Repair') return 'fa-wrench';
+      if (cat === 'Parts') return 'fa-gears';
+      return 'fa-motorcycle';
+    }
+
+    function distanceKm(lat1, lon1, lat2, lon2) {
+      const R = 6371;
+      const toRad = d => (d * Math.PI) / 180;
+      const dLat = toRad(lat2 - lat1);
+      const dLon = toRad(lon2 - lon1);
+      const a =
+        Math.sin(dLat / 2) ** 2 +
+        Math.cos(toRad(lat1)) * Math.cos(toRad(lat2)) * Math.sin(dLon / 2) ** 2;
+      return R * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+    }
+
+    function populateCityFilter() {
+      const select = document.getElementById('cityFilter');
+      const cities = [...new Set(getAllShops().map(s => s.city))].sort();
+      select.innerHTML = '<option value="ALL">All Philippines (Nationwide)</option>' +
+        cities.map(c => `<option value="${c.replace(/"/g, '&quot;')}">${c}</option>`).join('');
+      select.value = activeCity;
+    }
+
+    function getFilteredShops() {
+      const q = searchQuery.trim().toLowerCase();
+      return getAllShops().filter(shop => {
+        const matchCat = activeCategory === 'ALL' || shop.category === activeCategory;
+        const matchCity = activeCity === 'ALL' || shop.city === activeCity;
+        const matchQuery = !q ||
+          shop.name.toLowerCase().includes(q) ||
+          shop.city.toLowerCase().includes(q) ||
+          shop.address.toLowerCase().includes(q);
+        return matchCat && matchCity && matchQuery;
+      });
+    }
+
+    function renderAll() {
+      const list = getFilteredShops();
+      document.getElementById('shopCountBadge').textContent = list.length;
+
+      // Update markers
+      markersLayer.clearLayers();
+      list.forEach(shop => {
+        if (!PH_BOUNDS.contains([shop.lat, shop.lng])) return;
+        const icon = L.divIcon({
+          className: '',
+          iconSize: [30, 30],
+          iconAnchor: [15, 30],
+          html: `<div class="custom-pin" style="background:${categoryColor(shop.category)}"><i class="fa-solid ${categoryIcon(shop.category)}"></i></div>`
+        });
+
+        const marker = L.marker([shop.lat, shop.lng], { icon });
+        marker.bindPopup(`
+          <div style="min-width:190px;color:#0f172a">
+            <strong>${shop.name}</strong><br/>
+            <span style="font-size:12px">${shop.address}</span><br/>
+            <a href="https://www.google.com/maps/search/?api=1&query=${shop.lat},${shop.lng}" target="_blank" rel="noopener">Open in Google Maps</a>
+          </div>
+        `);
+        marker.addTo(markersLayer);
+      });
+
+      // Update list cards (batched via DocumentFragment)
+      const container = document.getElementById('shopList');
+      const frag = document.createDocumentFragment();
+
+      if (list.length === 0) {
+        container.innerHTML = '<div class="text-center text-slate-400 text-sm py-6">No motorshops match your filter.</div>';
+        return;
+      }
+
+      list.forEach(shop => {
+        const isFav = favIds.has(shop.id);
+        const distText = userCoords
+          ? ` • ${distanceKm(userCoords.lat, userCoords.lng, shop.lat, shop.lng).toFixed(1)} km`
+          : '';
+        const streetUrl = `https://www.google.com/maps/@?api=1&map_action=pano&viewpoint=${shop.lat},${shop.lng}`;
+        const gmapsUrl = `https://www.google.com/maps/dir/?api=1&destination=${shop.lat},${shop.lng}`;
+
+        const card = document.createElement('div');
+        card.className = 'rounded-2xl bg-slate-900/95 border border-slate-800 p-3.5 space-y-2';
+        card.innerHTML = `
+          <div class="flex items-start justify-between gap-2">
+            <div class="flex flex-wrap items-center gap-1.5 text-xs">
+              <span class="px-2.5 py-0.5 rounded-full bg-slate-800 text-sky-300 font-medium">${shop.category}</span>
+              <span class="px-2.5 py-0.5 rounded-full bg-emerald-950 text-emerald-300 font-medium">● ${shop.open ? 'Open' : 'Closed'}</span>
+            </div>
+            <button data-fav="${shop.id}" class="text-slate-400 hover:text-rose-400 text-base leading-none">
+              <i class="${isFav ? 'fa-solid text-rose-500' : 'fa-regular'} fa-heart"></i>
+            </button>
+          </div>
+          <div>
+            <h3 class="font-bold text-sm text-white">${shop.name}</h3>
+            <p class="text-xs text-slate-400 mt-0.5"><i class="fa-solid fa-location-dot mr-1 text-slate-500"></i>${shop.address}${distText}</p>
+            <p class="text-xs text-slate-400 mt-0.5"><i class="fa-regular fa-clock mr-1 text-slate-500"></i>${shop.hours}</p>
+          </div>
+          <div class="flex items-center justify-between pt-1 gap-2">
+            <div class="text-xs text-slate-300 truncate">
+              <span class="text-amber-400 font-semibold">★ ${shop.rating}</span>
+              <span class="ml-1.5 text-slate-400">${shop.phone}</span>
+            </div>
+            <div class="flex items-center gap-1.5 shrink-0">
+              <a href="${streetUrl}" target="_blank" rel="noopener" class="px-2.5 py-1.5 rounded-xl bg-amber-950/80 text-amber-300 border border-amber-800/60 text-xs font-semibold">
+                Walk Street
+              </a>
+              <button data-focus="${shop.id}" class="px-2.5 py-1.5 rounded-xl bg-slate-800 text-slate-200 text-xs font-semibold">
+                Map
+              </button>
+              <a href="${gmapsUrl}" target="_blank" rel="noopener" class="px-3 py-1.5 rounded-xl bg-orange-500 text-white text-xs font-semibold">
+                Go
+              </a>
+            </div>
+          </div>
+        `;
+        frag.appendChild(card);
+      });
+
+      container.innerHTML = '';
+      container.appendChild(frag);
+    }
+
+    // Event bindings
+    document.getElementById('searchInput').addEventListener('input', e => {
+      searchQuery = e.target.value;
+      document.getElementById('clearSearchBtn').classList.toggle('hidden', !searchQuery);
+      renderAll();
+    });
+
+    document.getElementById('clearSearchBtn').addEventListener('click', () => {
+      const inp = document.getElementById('searchInput');
+      inp.value = '';
+      searchQuery = '';
+      document.getElementById('clearSearchBtn').classList.add('hidden');
+      renderAll();
+    });
+
+    document.getElementById('cityFilter').addEventListener('change', e => {
+      activeCity = e.target.value;
+      renderAll();
+    });
+
+    document.querySelectorAll('.cat-btn').forEach(btn => {
+      btn.addEventListener('click', () => {
+        activeCategory = btn.dataset.cat;
+        document.querySelectorAll('.cat-btn').forEach(b => {
+          const active = b.dataset.cat === activeCategory;
+          b.className = active
+            ? 'cat-btn shrink-0 px-3 py-1.5 rounded-full text-xs font-semibold bg-orange-500 text-white'
+            : 'cat-btn shrink-0 px-3 py-1.5 rounded-full text-xs font-semibold bg-slate-800 text-slate-200 border border-slate-700';
+        });
+        renderAll();
+      });
+    });
+
+    document.getElementById('shopList').addEventListener('click', e => {
+      const favBtn = e.target.closest('[data-fav]');
+      if (favBtn) {
+        const id = Number(favBtn.dataset.fav);
+        if (favIds.has(id)) favIds.delete(id);
+        else favIds.add(id);
+        saveJSON(FAV_KEY, [...favIds]);
+        renderAll();
+        return;
+      }
+
+      const focusBtn = e.target.closest('[data-focus]');
+      if (focusBtn) {
+        const id = Number(focusBtn.dataset.focus);
+        const shop = getAllShops().find(s => s.id === id);
+        if (shop) {
+          document.getElementById('bottomSheet').classList.add('collapsed');
+          map.setView([shop.lat, shop.lng], 15, { animate: true });
+        }
+      }
+    });
+
+    document.getElementById('sheetHandle').addEventListener('click', e => {
+      if (e.target.closest('button, select')) return;
+      document.getElementById('bottomSheet').classList.toggle('collapsed');
+    });
+
+    document.getElementById('layerBtn').addEventListener('click', () => {
+      if (useSatellite) {
+        map.removeLayer(esriSatellite);
+        osmStreet.addTo(map);
+      } else {
+        map.removeLayer(osmStreet);
+        esriSatellite.addTo(map);
+      }
+      useSatellite = !useSatellite;
+    });
+
+    const resetToPH = () => map.fitBounds(PH_BOUNDS, { padding: [12, 12] });
+    document.getElementById('recenterPhBtn').addEventListener('click', resetToPH);
+    document.getElementById('resetBoundsBtn').addEventListener('click', resetToPH);
+
+    document.getElementById('locateBtn').addEventListener('click', () => {
+      if (!navigator.geolocation) return;
+      navigator.geolocation.getCurrentPosition(pos => {
+        const { latitude: lat, longitude: lng } = pos.coords;
+        if (!PH_BOUNDS.contains([lat, lng])) return;
+        userCoords = { lat, lng };
+        if (userMarker) map.removeLayer(userMarker);
+        userMarker = L.circleMarker([lat, lng], { radius: 8, color: '#fff', fillColor: '#38bdf8', fillOpacity: 1 }).addTo(map);
+        map.setView([lat, lng], 13, { animate: true });
+        renderAll();
+      });
+    });
+
+    document.getElementById('nearestBtn').addEventListener('click', () => {
+      const origin = userCoords || { lat: 15.9284, lng: 120.3486 }; // San Carlos City fallback
+      const nearest = [...getAllShops()].sort(
+        (a, b) => distanceKm(origin.lat, origin.lng, a.lat, a.lng) - distanceKm(origin.lat, origin.lng, b.lat, b.lng)
+      )[0];
+      if (nearest) {
+        document.getElementById('bottomSheet').classList.add('collapsed');
+        map.setView([nearest.lat, nearest.lng], 14, { animate: true });
+      }
+    });
+
+    // Add Shop Modal
+    const addModal = document.getElementById('addModal');
+    document.getElementById('addShopBtn').addEventListener('click', () => {
+      addModal.classList.remove('hidden');
+      addModal.classList.add('flex');
+    });
+    document.getElementById('closeAddModal').addEventListener('click', () => {
+      addModal.classList.add('hidden');
+      addModal.classList.remove('flex');
+    });
+    document.getElementById('saveShopBtn').addEventListener('click', () => {
+      const name = document.getElementById('newName').value.trim();
+      const address = document.getElementById('newAddress').value.trim();
+      const lat = parseFloat(document.getElementById('newLat').value);
+      const lng = parseFloat(document.getElementById('newLng').value);
+      const category = document.getElementById('newCat').value;
+
+      if (!name || Number.isNaN(lat) || Number.isNaN(lng)) return;
+      if (!PH_BOUNDS.contains([lat, lng])) {
+        alert('Coordinates must be inside the Philippines.');
+        return;
+      }
+
+      customShops.push({
+        id: Date.now(),
+        name,
+        city: address.split(',').slice(-2).join(',').trim() || 'Philippines',
+        address: address || 'Philippines',
+        hours: '8:00 AM - 6:00 PM',
+        rating: 4.5,
+        phone: 'N/A',
+        category,
+        open: true,
+        lat,
+        lng
+      });
+      saveJSON(STORAGE_KEY, customShops);
+      populateCityFilter();
+      renderAll();
+      addModal.classList.add('hidden');
+      addModal.classList.remove('flex');
+    });
+
+    populateCityFilter();
+    renderAll();
+  </script>
+</body>
+</html>
